@@ -70,6 +70,7 @@ class App:
 
         self._lookup_q: queue.Queue = queue.Queue()
         self._result_q: queue.Queue = queue.Queue()
+        self._actions: queue.Queue = queue.Queue()
         self._threads = [
             threading.Thread(target=self._ocr_loop, daemon=True, name="ocr"),
             threading.Thread(target=self._lookup_loop, daemon=True, name="lookup"),
@@ -133,6 +134,7 @@ class App:
 
     def toggle_pause(self) -> None:
         self._paused = not self._paused
+        self.bar.set_running(not self._paused)
         if self._paused:
             self.bubble.hide()
             self._shown_key = None
@@ -220,13 +222,23 @@ class App:
         watcher = winapi.HotkeyWatcher(self.settings.get("hotkeys", {}))
         while not self._stop.is_set():
             for name in watcher.poll():
-                if name == "pick":
-                    self.root.after(0, self.pick_region)
-                elif name == "toggle":
-                    self.root.after(0, self.toggle_pause)
-                elif name == "quit":
-                    self.root.after(0, self.quit)
+                # Tk 只能在主线程碰，这里只投递动作
+                self._actions.put(name)
             time.sleep(0.05)
+
+    def _drain_actions(self) -> None:
+        while True:
+            try:
+                name = self._actions.get_nowait()
+            except queue.Empty:
+                return
+            if name == "pick":
+                self.pick_region()
+            elif name == "toggle":
+                self.toggle_pause()
+            elif name == "quit":
+                self.quit()
+                return
 
     # ------------------------------------------------------------------ 主循环
     def _tick(self) -> None:
@@ -235,9 +247,14 @@ class App:
         try:
             self._process()
         finally:
-            self.root.after(40, self._tick)
+            if not self._stop.is_set():
+                try:
+                    self.root.after(40, self._tick)
+                except tk.TclError:
+                    pass
 
     def _process(self) -> None:
+        self._drain_actions()
         self._drain_results()
         # 只在主线程碰 Tk，所以这里统一刷新需要遮罩的区域
         self._mask_rects = [
