@@ -13,6 +13,14 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / ".venv" / "Lib" / "site-packages"))
 
+# CI 的 Windows runner 默认 cp1252，打印中文会 UnicodeEncodeError；
+# 保留原编码，只把编码不了的字符替换掉，不让自检脚本自己崩。
+if sys.stdout is not None:
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except Exception:
+        pass
+
 from PIL import Image, ImageDraw, ImageFont  # noqa: E402
 
 from yuu.ocr import Recognizer, available_languages  # noqa: E402

@@ -11,6 +11,14 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+# CI（Windows runner）的 stdout 是 cp1252，打印中文会 UnicodeEncodeError。
+# 这里保持原有编码，只把编码不了的字符换成 '?'，不让检查脚本自己崩掉。
+if sys.stdout is not None:
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except Exception:
+        pass
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -20,9 +28,11 @@ def check(path: Path) -> list[str]:
     text = raw.decode("ascii", "replace")
     if "\ufffd" in text:
         bad = sum(1 for b in raw if b > 127)
-        problems.append(f"{bad} 个非 ASCII 字节（cmd 会按 GBK 解析成乱码）")
+        problems.append(
+            f"{bad} non-ASCII byte(s): cmd.exe reads it as ANSI and will garble it"
+        )
     if b"\n" in raw.replace(b"\r\n", b""):
-        problems.append("存在裸 LF 换行（cmd 只认 CRLF）")
+        problems.append("bare LF line ending: cmd.exe requires CRLF")
     return problems
 
 
@@ -34,7 +44,7 @@ def main() -> int:
         and "build" not in p.parts
     )
     if not files:
-        print("没有 .cmd/.bat 文件")
+        print("no .cmd/.bat files found")
         return 0
 
     failed = 0
@@ -42,11 +52,11 @@ def main() -> int:
         problems = check(path)
         if problems:
             failed += 1
-            print(f"[xx] {path.relative_to(ROOT)}: " + "；".join(problems))
+            print(f"[xx] {path.relative_to(ROOT)}: " + "; ".join(problems))
         else:
             print(f"[ok] {path.relative_to(ROOT)}")
 
-    print(f"\n{len(files)} 个文件，{failed} 个有问题")
+    print(f"\n{len(files)} file(s) checked, {failed} broken")
     return 1 if failed else 0
 
 

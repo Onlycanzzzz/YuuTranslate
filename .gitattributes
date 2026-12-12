@@ -4,5 +4,9 @@
 
 *.py  text eol=lf
 *.md  text eol=lf
-*.txt text eol=lf
 *.json text eol=lf
+
+# 给用户看的说明要原样进 zip（CRLF + UTF-8 BOM，记事本才认得中文），
+# 所以这一份不做任何换行转换
+*.txt text eol=lf
+packaging/README.txt -text

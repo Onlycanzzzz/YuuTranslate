@@ -99,7 +99,10 @@ class App:
 
     def _dbg(self, msg: str) -> None:
         if self.debug and sys.stderr is not None:
-            print(f"[yuu] {msg}", file=sys.stderr, flush=True)
+            try:
+                print(f"[yuu] {msg}", file=sys.stderr, flush=True)
+            except (UnicodeEncodeError, OSError):
+                pass
 
     # ------------------------------------------------------------------ 生命周期
     def run(self) -> None:

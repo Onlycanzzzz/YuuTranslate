@@ -84,7 +84,14 @@ def _out(text: str) -> None:
     from yuu.paths import DATA_DIR
 
     if sys.stdout is not None:
-        print(text)
+        try:
+            print(text)
+        except UnicodeEncodeError:
+            # 英文版 Windows 的控制台是 cp1252，中文打不出来但不该让程序崩
+            try:
+                print(text.encode("ascii", "replace").decode("ascii"))
+            except Exception:
+                pass
     try:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         with open(DATA_DIR / "ocr_test.txt", "a", encoding="utf-8") as fh:

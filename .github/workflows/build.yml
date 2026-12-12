@@ -13,6 +13,11 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    env:
+      # Windows runner 的默认 stdout 是 cp1252，脚本里打印中文会直接
+      # UnicodeEncodeError 挂掉，统一强制 UTF-8
+      PYTHONUTF8: "1"
+      PYTHONIOENCODING: "utf-8"
     steps:
       - uses: actions/checkout@v4
 
@@ -44,8 +49,11 @@ jobs:
           YUU_ONEDIR: "1"
         run: python -m PyInstaller --noconfirm --distpath dist-dir --workpath build-dir YuuTranslate.spec
 
+      - name: 附上使用说明
+        run: Copy-Item packaging/README.txt dist-dir/YuuTranslate/README.txt
+
       - name: 压缩文件夹版
-        run: Compress-Archive -Path dist-dir/YuuTranslate/* -DestinationPath YuuTranslate-win64.zip
+        run: Compress-Archive -Path dist-dir/YuuTranslate -DestinationPath YuuTranslate-win64.zip
 
       - name: 上传产物
         uses: actions/upload-artifact@v4
