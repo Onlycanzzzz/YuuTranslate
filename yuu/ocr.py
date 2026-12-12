@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 
 try:
     from winrt.windows.globalization import Language
@@ -36,6 +36,9 @@ BINARIZE_FLOOR = 140
 SMALL_TEXT_HEIGHT = 18.0
 TARGET_TEXT_HEIGHT = 26.0
 MAX_AUTO_SCALE = 3.0
+
+# 字高到这个程度，加中值滤波不会被抹平，反而能压掉背景碎点
+LARGE_TEXT_HEIGHT = 20.0
 
 
 @dataclass(frozen=True)
@@ -121,17 +124,22 @@ def _sync(op):
 
 
 def prepare(
-    img: Image.Image, scale: float = 1.0, binarize: bool = True
+    img: Image.Image,
+    scale: float = 1.0,
+    binarize: bool = True,
+    median: bool = False,
 ) -> Image.Image:
-    """放大 → 灰度 → 二值化（把最亮的那些像素抠出来）。
+    """放大 → 灰度 →（中值滤波）→ 二值化。
 
-    实测结论（都是拿真实截图对照出来的）：
+    实测结论（都是拿真实截图/录屏对照出来的）：
     - **不要锐化**。UnsharpMask 在渐变背景上会造出光晕，把整行字糊成
       "OOOOOQQQOOOOOC"，准确率从 100% 掉到 53%
     - **二值化是最大的一步提升**。同一张真实字幕：
         灰度      "If you hayen't decided on a.club ... qpuncil?"   94.1%
         二值化    "If you haven't decided on a club ... council?"   100%
-      原因是字幕是「白色字 + 黑描边」，中间调被压掉以后字干净得多。
+    - **中值滤波只对大字号做**。它能压掉细碎的背景和压缩噪点，
+      录屏实测平均 87% → 95%（最差的一帧 70% → 90%）；
+      但 12~14px 的小字会被 3x3 直接抹平（100% → 0%），所以按字高分流。
     - 阈值用「最亮像素 - 40」，不用固定值：固定 220 遇到灰白字幕(200)
       会把整行打成全黑（0%），自适应就没这个问题。
     """
@@ -141,6 +149,8 @@ def prepare(
             Image.LANCZOS,
         )
     gray = img.convert("L")
+    if median:
+        gray = gray.filter(ImageFilter.MedianFilter(3))
 
     low, high = gray.getextrema()
     if binarize and high - low >= FLAT_RANGE:
@@ -172,29 +182,40 @@ class Recognizer:
         而小字号不放大又认不准（14px 时 93.9% -> 100%）。
         """
         if self.scale and self.scale > 0:
-            return self._recognize_at(img, self.scale)
+            return self._recognize_at(img, self.scale, median=True)
 
-        words = self._recognize_at(img, 1.0)
+        words = self._recognize_at(img, 1.0, median=False)
         height = median_height(words)
         if 0 < height < SMALL_TEXT_HEIGHT:
+            # 小字：放大重认。这里**不能**加中值滤波——放大后笔画本来就细，
+            # 3x3 会直接抹掉（12px 实测 100% -> 83%）
             bumped = min(MAX_AUTO_SCALE, max(1.5, TARGET_TEXT_HEIGHT / height))
-            bigger = self._recognize_at(img, bumped)
+            bigger = self._recognize_at(img, bumped, median=False)
             # 放大后至少要认出一样多的词，否则宁可用原尺寸的结果
             if len(bigger) >= len(words):
                 return bigger
+        elif height >= LARGE_TEXT_HEIGHT:
+            # 大字：再加一道中值滤波，把背景碎点和压缩噪点压掉
+            cleaner = self._recognize_at(img, 1.0, median=True)
+            if len(cleaner) >= len(words):
+                return cleaner
         return words
 
-    def _recognize_at(self, img: Image.Image, scale: float) -> list[Word]:
-        words = self._recognize_prepared(img, scale, binarize=True)
+    def _recognize_at(
+        self, img: Image.Image, scale: float, median: bool = False
+    ) -> list[Word]:
+        words = self._recognize_prepared(img, scale, binarize=True, median=median)
         if not words:
             # 二值化把字吃掉了（比如字幕比背景还暗），退回灰度再试一次
-            words = self._recognize_prepared(img, scale, binarize=False)
+            words = self._recognize_prepared(
+                img, scale, binarize=False, median=median
+            )
         return words
 
     def _recognize_prepared(
-        self, img: Image.Image, scale: float, binarize: bool
+        self, img: Image.Image, scale: float, binarize: bool, median: bool = False
     ) -> list[Word]:
-        processed = prepare(img, scale, binarize=binarize)
+        processed = prepare(img, scale, binarize=binarize, median=median)
         bitmap = _to_software_bitmap(processed)
         result = _sync(self.engine.recognize_async(bitmap))
 

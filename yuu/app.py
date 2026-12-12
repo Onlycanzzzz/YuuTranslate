@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import queue
+import re
 import sys
 import threading
 import time
@@ -21,6 +22,20 @@ from .store import Settings
 from .strip import MirrorStrip
 
 FRAME_TTL = 2.0          # 超过这个时间的 OCR 结果不再用于命中
+
+# OCR 经常把词间的空格认成 . 或 ,（actually.coming / yoU'll,be），拆回两个词
+_EATEN_SPACE = re.compile(r"(?<=[A-Za-z])[.,](?=[A-Za-z])")
+
+
+def tidy_tokens(tokens: list[str]) -> list[str]:
+    out: list[str] = []
+    for tok in tokens:
+        for part in _EATEN_SPACE.sub(" ", tok).split(" "):
+            if part:
+                out.append(part)
+    return out
+
+
 STALE_FALLBACK_S = 1.5   # 当前帧读不到字时，最多回退这么久之前的结果
 HOVER_GRACE_MS = 140     # 短暂"脱离"单词的容忍时间（OCR 抖动）
 LEAVE_GRACE_MS = 260     # 鼠标离开单词后多久收起气泡
@@ -484,7 +499,7 @@ class App:
 
         picked = sorted([best, partner] if partner is not None else [best])
         return [
-            [w.text for w in sorted(rows[idx], key=lambda w: w.x)]
+            tidy_tokens([w.text for w in sorted(rows[idx], key=lambda w: w.x)])
             for idx in picked
         ]
 

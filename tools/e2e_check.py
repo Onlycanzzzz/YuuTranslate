@@ -31,10 +31,31 @@ def pic(region=None):
     return ScreenCapture().grab(region or (0, 0, 1920, 1080))
 
 
+def _clear_saved_strip_pos() -> None:
+    import json
+
+    cfg = ROOT / "settings.json"
+    try:
+        data = json.loads(cfg.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return
+    if data.get("strip_pos") is not None:
+        data["strip_pos"] = None
+        try:
+            cfg.write_text(
+                json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8"
+            )
+        except OSError:
+            pass
+
+
 def main() -> int:
     from yuu.ocr import Recognizer
 
     (ROOT / "data").mkdir(exist_ok=True)
+
+    # 上一次测试留下的取词条位置会让它停在奇怪的地方，先清掉
+    _clear_saved_strip_pos()
 
     demo = subprocess.Popen(
         [PY, str(ROOT / "tools" / "demo_window.py")],
@@ -46,7 +67,7 @@ def main() -> int:
 
     img = pic(REGION)
     img.save(ROOT / "data" / "_e2e_before.png")
-    words = Recognizer("en-US", 2.0).recognize(img)
+    words = Recognizer("en-US", 0).recognize(img)
     if not words:
         print("❌ 演示窗口里没识别到文字（窗口可能没在前台）")
         demo.kill()
