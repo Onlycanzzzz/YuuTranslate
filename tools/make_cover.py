@@ -129,14 +129,26 @@ def rounded_card(img, box, radius=16, fill=CARD, edge=CARD_EDGE, width=2, alpha=
     return img
 
 
-def chip(img, xy, text, fnt, color=ACCENT):
+def chip(img, xy, text, fnt, color=ACCENT, fill=(20, 44, 58, 210)):
     d = ImageDraw.Draw(img)
     tw = int(d.textlength(text, font=fnt))
     pad_x, pad_y = 20, 11
     w, h = tw + pad_x * 2, fnt.size + pad_y * 2
     x, y = xy
     d.rounded_rectangle([x, y, x + w, y + h], radius=h // 2,
-                        fill=(20, 44, 58, 210), outline=color + (120,), width=2)
+                        fill=fill, outline=color + (120,), width=2)
+    d.text((x + pad_x, y + pad_y - 1), text, font=fnt, fill=color)
+    return w
+
+
+def pill_at(img, xy, text, fnt, color, fill, alpha=170):
+    d = ImageDraw.Draw(img)
+    tw = int(d.textlength(text, font=fnt))
+    pad_x, pad_y = 22, 12
+    w, h = tw + pad_x * 2, fnt.size + pad_y * 2
+    x, y = xy
+    d.rounded_rectangle([x, y, x + w, y + h], radius=h // 2,
+                        fill=fill + (alpha,), outline=color + (150,), width=2)
     d.text((x + pad_x, y + pad_y - 1), text, font=fnt, fill=color)
     return w
 
@@ -158,13 +170,11 @@ def build_cover() -> Image.Image:
 
     X = 104
 
-    # 徽章
+    # 徽章：产品名 + vibe coding 标签
     d = ImageDraw.Draw(img)
-    badge = "YuuTranslate"
-    bw = int(d.textlength(badge, font=f_badge)) + 44
-    d.rounded_rectangle([X, 74, X + bw, 74 + 50], radius=25,
-                        fill=(19, 62, 84, 170), outline=ACCENT + (150,), width=2)
-    d.text((X + 22, 82), badge, font=f_badge, fill=ACCENT)
+    bx = X
+    bx += pill_at(img, (bx, 74), "YuuTranslate", f_badge, ACCENT, (19, 62, 84)) + 12
+    pill_at(img, (bx, 74), "vibe coding 出品", f_badge, WARM, (58, 38, 26), alpha=190)
 
     # 标题
     shadowed_text(img, (X - 4, 148), "英配版看不懂？", f_title, TEXT)
@@ -226,7 +236,7 @@ def build_cover() -> Image.Image:
     d2.text((1140, 856), "框一次，之后自动记住区域", font=f_src, fill=MUTED)
 
     # 页脚
-    d2.text((X, 1012), "免费开源 · github.com/Onlycanzzzz/YuuTranslate",
+    d2.text((X, 1012), "一个骚年 vibecoding 的产物 · github.com/Onlycanzzzz/YuuTranslate",
             font=f_foot, fill=MUTED)
 
     return img.convert("RGB")
