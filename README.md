@@ -118,8 +118,16 @@ python main.py --ocr-test           :: 只对当前区域跑一次 OCR，排查�
 已经处理：读不到字时会在 1.5 秒内沿用上一次的结果，悬停不会断。
 如果控制条一直挡着，把鼠标停在字幕**上方**一点的位置。
 
-**高 DPI / 缩放 150%**
-程序启动时声明了 per-monitor DPI aware，坐标按物理像素走，多屏也能框选。
+**热键没反应 / 框选不出来**
+先用顶部控制条的「框选」按钮，那条路径不依赖热键。热键走 `RegisterHotKey`，
+被别的软件占了会自动退回 `GetAsyncKeyState` 轮询，但轮询对极快的按键可能漏。
+
+**`run.cmd` 报 'tlocal' / 一堆乱码**
+cmd.exe 只认 CRLF 换行和 ANSI 编码，`run.cmd` 必须是 ASCII + CRLF。
+仓库里已经用 `.gitattributes` 钉住 `*.cmd eol=crlf`；如果你是手动复制粘贴改过这个文件，
+记得保存成「CRLF + ANSI/ASCII」。
+
+**高 DPI / 缩放 150%**程序启动时声明了 per-monitor DPI aware，坐标按物理像素走，多屏也能框选。
 
 **双屏 / 竖屏**
 框选覆盖整个虚拟桌面，可以选到任意一块屏。
