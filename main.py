@@ -56,25 +56,41 @@ def main(argv: list[str] | None = None) -> int:
 def _ocr_test(settings: Settings) -> int:
     region = settings.region
     if not region:
-        print("还没有区域，先运行 python main.py 框选一次，或用 --region 指定", file=sys.stderr)
+        _out("还没有区域，先运行一次主程序框选，或用 --region x,y,w,h 指定")
         return 2
 
     from yuu.capture import ScreenCapture
     from yuu.ocr import Recognizer, available_languages
+    from yuu.paths import DATA_DIR
 
-    print(f"可用 OCR 语言: {available_languages() or '（无）'}")
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    _out(f"可用 OCR 语言: {available_languages() or '（无）'}")
     rec = Recognizer(settings.get("ocr_language", "en-US"), float(settings.get("ocr_scale", 2.0)))
     img = ScreenCapture().grab(region)
-    img.save("data/_last_capture.png")
+    img.save(DATA_DIR / "_last_capture.png")
     words = rec.recognize(img)
     lines: dict[int, list[str]] = {}
     for w in words:
         lines.setdefault(w.line, []).append(w.text)
-    print(f"区域 {region} 识别到 {len(words)} 个词：")
+    _out(f"区域 {region} 识别到 {len(words)} 个词：")
     for idx in sorted(lines):
-        print("  L%d: %s" % (idx, " ".join(lines[idx])))
-    print("原图已存到 data/_last_capture.png")
+        _out("  L%d: %s" % (idx, " ".join(lines[idx])))
+    _out(f"原图已存到 {DATA_DIR / '_last_capture.png'}")
     return 0
+
+
+def _out(text: str) -> None:
+    """同时写控制台和 data/ocr_test.txt —— 打包成无控制台 exe 后还能查结果。"""
+    from yuu.paths import DATA_DIR
+
+    if sys.stdout is not None:
+        print(text)
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        with open(DATA_DIR / "ocr_test.txt", "a", encoding="utf-8") as fh:
+            fh.write(text + "\n")
+    except OSError:
+        pass
 
 
 if __name__ == "__main__":

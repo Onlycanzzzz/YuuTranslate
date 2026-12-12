@@ -18,6 +18,8 @@ import urllib.request
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from .paths import DATA_DIR, ROOT
+
 CJK = re.compile(r"[\u4e00-\u9fff]")
 CLEAN = re.compile(r"^[^A-Za-z']+|[^A-Za-z']+$")
 
@@ -128,7 +130,7 @@ class Ecdict:
     def __init__(self, path: str | Path):
         self.path = Path(path)
         if not self.path.is_absolute():
-            self.path = (Path(__file__).resolve().parent.parent / self.path)
+            self.path = (ROOT / self.path)
         self._conn: sqlite3.Connection | None = None
         self._lock = threading.Lock()
 
@@ -245,7 +247,7 @@ class Translator:
 
         self._cache: dict[str, Entry] = {}
         self._lock = threading.Lock()
-        self._cache_path = Path(__file__).resolve().parent.parent / "data" / "cache.json"
+        self._cache_path = DATA_DIR / "cache.json"
         self._dirty = False
         self._load_cache()
 

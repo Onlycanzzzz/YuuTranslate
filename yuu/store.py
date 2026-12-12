@@ -7,9 +7,9 @@ import os
 from pathlib import Path
 from typing import Any
 
+from .paths import DATA_DIR, ROOT
+
 APP_NAME = "YuuTranslate"
-ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = ROOT / "data"
 
 
 def _default_config_path() -> Path:

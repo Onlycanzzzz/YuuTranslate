@@ -1,6 +1,10 @@
 # YuuTranslate
 
+![logo](assets/logo.png)
+
 **在屏幕上划一块区域，鼠标停在任意英文单词上超过 0.5 秒，就弹出中文释义。**
+
+> 不想装 Python？去 [Releases](../../releases) 下 `YuuTranslate.exe` 直接双击运行。
 
 专为「浏览器在线看英美剧/动画、字幕烧死在画面里」这种场景做的：
 拿不到播放器的时间轴，所以不靠字幕文件对齐，而是**直接对屏幕做 OCR**，
@@ -53,6 +57,20 @@ B 站这类播放器，**鼠标一进画面就弹控制条和进度条**，正�
 6. **气泡**：置顶、点击穿透、不抢焦点，贴在鼠标右下方，离开单词 0.26s 后收起。
 
 ## 快速开始
+
+### 方式一：下载 exe（推荐给普通用户）
+
+到 [Releases](../../releases) 下载：
+
+| 文件 | 说明 |
+| --- | --- |
+| `YuuTranslate.exe` | 单文件，双击即用（首次启动会自动生成 `data/` 放词典和缓存） |
+| `YuuTranslate-win64.zip` | 文件夹版，解压后运行里面的 exe；单文件版被安全软件拦时用这个 |
+
+首次运行没有离线词典，会自动走在线翻译；想要离线查词快，把 exe 放在一个可写目录，
+再执行 `python tools\fetch_ecdict.py`（或直接把 `data/ecdict.db` 拷到 exe 旁边）。
+
+### 方式二：从源码跑
 
 需要 Windows 10/11 + Python 3.11+。
 
@@ -158,7 +176,8 @@ cmd.exe 只认 CRLF 换行和 ANSI 编码，`run.cmd` 必须是 ASCII + CRLF。
 仓库里已经用 `.gitattributes` 钉住 `*.cmd eol=crlf`；如果你是手动复制粘贴改过这个文件，
 记得保存成「CRLF + ANSI/ASCII」。
 
-**高 DPI / 缩放 150%**程序启动时声明了 per-monitor DPI aware，坐标按物理像素走，多屏也能框选。
+**高 DPI / 缩放 150%**
+程序启动时声明了 per-monitor DPI aware，坐标按物理像素走，多屏也能框选。
 
 **双屏 / 竖屏**
 框选覆盖整个虚拟桌面，可以选到任意一块屏。
@@ -167,12 +186,38 @@ cmd.exe 只认 CRLF 换行和 ANSI 编码，`run.cmd` 必须是 ASCII + CRLF。
 OCR 一帧约 50ms（1100×170 的区域），CPU 占用很低；不识别时会空闲。
 `data/ecdict.db` 是 330MB，不想要就删掉，会自动退化成在线查词。
 
+## 自己打 exe
+
+```bat
+python tools\bootstrap_deps.py --with-build   :: 额外装 PyInstaller
+build.cmd                                      :: 产物在 dist\YuuTranslate.exe
+```
+
+或者直接用 CI：推 `v1.0.0` 这样的 tag，GitHub Actions 会自动打包并创建 Release
+（见 `.github/workflows/build.yml`），产物有单文件 exe 和文件夹版 zip。
+
+打包有两个坑，都写在 `YuuTranslate.spec` 里了：
+
+1. **winrt 的 `.pywinrt` 表文件是运行时按路径读盘的**
+   （`winrt/runtime/_internals.py`：`Path(spec.origin).parent / "_table.pywinrt"`）。
+   所以 `noarchive=True` 让模块以真实文件存在，spec 里再把 6 个 `_table.pywinrt`
+   摆到对应包目录旁边。少了这一步，进打包版就会 `FileNotFoundError`。
+2. **配置/词典不能跟着 `__file__` 走**。打包后 `__file__` 在临时解包目录里，退出即丢；
+   `yuu/paths.py` 里区分了「可写数据跟着 exe 走、只读资源跟着 `_MEIPASS` 走」。
+
+图标：`tools/make_logo.py` 从 `assets/logo-source.png` 裁脸 → 放大锐化 → 圆角 →
+导出 `assets/logo.png` 和 `assets/logo.ico`（16~256 多尺寸）。
+
 ## 目录结构
 
 ```
 YuuTranslate/
 ├─ main.py              入口 + CLI
 ├─ run.cmd              一键启动
+├─ build.cmd            打包 exe
+├─ YuuTranslate.spec    PyInstaller 配置（winrt 表文件的坑在这里处理）
+├─ assets/              logo.png / logo.ico / logo-source.png
+├─ .github/workflows/   CI：打 exe + 发 Release
 ├─ yuu/
 │  ├─ app.py            主循环：OCR 线程 / 查词线程 / 热键 / 悬停状态机
 │  ├─ ocr.py            Windows OCR 封装，输出带坐标的单词
@@ -183,10 +228,13 @@ YuuTranslate/
 │  ├─ bar.py            顶部控制条
 │  ├─ picker.py         框选遮罩
 │  ├─ store.py          settings.json / 缓存
-│  └─ winapi.py         DPI、鼠标、窗口样式、热键轮询
+│  ├─ paths.py          源码/打包两种模式下的路径解析
+│  └─ winapi.py         DPI、鼠标、窗口样式、热键
 ├─ tools/
 │  ├─ bootstrap_deps.py 装依赖（解包 wheel，不用 pip）
 │  ├─ fetch_ecdict.py   下载并瘦身离线词典
+│  ├─ make_logo.py      生成图标
+│  ├─ check_cmd_files.py 防 .cmd 变 LF/UTF-8 的检查（CI 会跑）
 │  ├─ demo_window.py    假字幕窗口，方便测试
 │  ├─ selftest_ocr.py   OCR 精度/耗时自检
 │  └─ e2e_check.py      端到端自检（自动悬停 + 截图）

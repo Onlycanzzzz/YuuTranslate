@@ -31,6 +31,7 @@ def make_image(text: str = SAMPLE, width: int = 1000, height: int = 130) -> Imag
 def main() -> int:
     print("可用语言:", available_languages())
 
+    (ROOT / "data").mkdir(parents=True, exist_ok=True)
     img = make_image()
     img.save(ROOT / "data" / "_selftest.png")
     print(f"测试图: {img.size}")

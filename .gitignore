@@ -3,6 +3,17 @@ __pycache__/
 *.pyc
 .pip-cache/
 .pip-tmp/
+.tmp/
 settings.json
 data/
 *.tmp
+
+# 打包产物
+build/
+build-dir/
+dist/
+dist-dir/
+*.zip
+
+# 图标中间产物
+assets/_logo_preview.png

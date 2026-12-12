@@ -1,0 +1,65 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          architecture: x64
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - name: 检查 .cmd 编码（CRLF + ASCII）
+        run: python tools/check_cmd_files.py
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt pyinstaller
+
+      - name: 依赖自检
+        run: |
+          python -c "import yuu.app, yuu.ocr, yuu.strip; print('modules ok')"
+          python tools/selftest_ocr.py
+
+      - name: 打包（单文件）
+        run: python -m PyInstaller --noconfirm YuuTranslate.spec
+
+      - name: 打包（文件夹版，成功率高）
+        env:
+          YUU_ONEDIR: "1"
+        run: python -m PyInstaller --noconfirm --distpath dist-dir --workpath build-dir YuuTranslate.spec
+
+      - name: 压缩文件夹版
+        run: Compress-Archive -Path dist-dir/YuuTranslate/* -DestinationPath YuuTranslate-win64.zip
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v4
+        with:
+          name: YuuTranslate-win64
+          path: |
+            dist/YuuTranslate.exe
+            YuuTranslate-win64.zip
+
+      - name: 发布 Release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/YuuTranslate.exe
+            YuuTranslate-win64.zip
+          generate_release_notes: true

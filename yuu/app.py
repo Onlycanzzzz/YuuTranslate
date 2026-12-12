@@ -16,6 +16,7 @@ from .capture import ScreenCapture
 from .lookup import Entry, Translator
 from .ocr import Recognizer, Word
 from .picker import RegionPicker
+from .paths import resource
 from .store import Settings
 from .strip import MirrorStrip
 
@@ -40,6 +41,7 @@ class App:
         self.root = tk.Tk()
         self.root.withdraw()
         self.root.title("YuuTranslate")
+        self._icon_img = self._set_icon()
 
         self.capture = ScreenCapture()
         self.recognizer = Recognizer(
@@ -86,8 +88,17 @@ class App:
             threading.Thread(target=self._hotkey_loop, daemon=True, name="hotkeys"),
         ]
 
+    def _set_icon(self):
+        """任务栏 / 窗口图标。Tk 8.6 支持直接读 PNG。"""
+        try:
+            img = tk.PhotoImage(file=str(resource("assets", "logo.png")))
+            self.root.iconphoto(True, img)   # 之后的 Toplevel 也继承
+            return img
+        except Exception:
+            return None
+
     def _dbg(self, msg: str) -> None:
-        if self.debug:
+        if self.debug and sys.stderr is not None:
             print(f"[yuu] {msg}", file=sys.stderr, flush=True)
 
     # ------------------------------------------------------------------ 生命周期

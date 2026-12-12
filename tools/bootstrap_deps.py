@@ -42,6 +42,17 @@ PACKAGES = [
     "winrt-Windows.Storage.Streams",
 ]
 
+# 只有打 exe 时才需要（--with-build）
+BUILD_PACKAGES = [
+    "pyinstaller",
+    "pyinstaller-hooks-contrib",
+    "altgraph",
+    "packaging",
+    "pefile",
+    "pywin32-ctypes",
+    "setuptools",
+]
+
 PY_TAG = f"cp{sys.version_info.major}{sys.version_info.minor}"
 
 
@@ -135,6 +146,7 @@ def install_wheel(whl: Path, target: Path) -> None:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--with-build", action="store_true", help="额外装 PyInstaller（打 exe 用）")
     args = ap.parse_args()
 
     if args.check:
@@ -148,8 +160,9 @@ def main() -> int:
         print("缺依赖: " + ", ".join(missing) if missing else "依赖齐全")
         return 1 if missing else 0
 
+    packages = PACKAGES + (BUILD_PACKAGES if args.with_build else [])
     failures = []
-    for pkg in PACKAGES:
+    for pkg in packages:
         try:
             version, url = pick_wheel(pkg)
             whl = download(url, CACHE / Path(urllib.parse.urlparse(url).path).name)
@@ -165,6 +178,8 @@ def main() -> int:
             print("  -", f)
         return 1
     print("\n完成。直接 python main.py 即可。")
+    if args.with_build:
+        print("打 exe: .venv\\Scripts\\pyinstaller.exe --noconfirm YuuTranslate.spec")
     return 0
 
 
