@@ -35,6 +35,7 @@ DEFAULTS: dict[str, Any] = {
     "bubble_timeout_ms": 6000,
     "show_debug": False,
     "mirror_strip": True,     # 取词条：把当前台词搬到独立窗口，避免悬停时播放器弹控制条
+    "strip_pos": None,        # 取词条位置 [x, y]；None = 自动贴在 OCR 区域上方
     "translator": {
         "chain": ["ecdict", "google_free"],   # 依次尝试
         "ecdict_path": "data/ecdict.db",

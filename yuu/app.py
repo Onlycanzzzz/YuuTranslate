@@ -50,7 +50,10 @@ class App:
 
         self.bubble = Bubble(self.root)
         self.bar = ControlBar(self.root, self)
-        self.strip = MirrorStrip(self.root)
+        self.strip = MirrorStrip(self.root, on_moved=self._save_strip_pos)
+        pos = settings.get("strip_pos")
+        if pos and len(pos) == 2:
+            self.strip.set_pos(int(pos[0]), int(pos[1]))
         self.picker: RegionPicker | None = None
 
         self._lock = threading.Lock()
@@ -122,9 +125,19 @@ class App:
             self.root, on_done=self._on_region, on_cancel=self._on_pick_cancel
         )
 
+    def _save_strip_pos(self) -> None:
+        pos = self.strip.pos()
+        if pos:
+            self.settings["strip_pos"] = [int(pos[0]), int(pos[1])]
+        else:
+            self.settings["strip_pos"] = None
+        self.settings.save()
+
     def _on_pick_cancel(self) -> None:
         self.picker = None
         self.bar.deiconify()
+        if self.settings.get("mirror_strip", True):
+            self.strip.show()
 
     def _on_region(self, region: tuple[int, int, int, int]) -> None:
         self.picker = None

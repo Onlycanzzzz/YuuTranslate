@@ -27,8 +27,9 @@ MIN_WIDTH = 340
 
 
 class MirrorStrip:
-    def __init__(self, root: tk.Tk):
+    def __init__(self, root: tk.Tk, on_moved=None):
         self.root = root
+        self.on_moved = on_moved
         self.win = tk.Toplevel(root)
         self.win.withdraw()
         self.win.overrideredirect(True)
@@ -37,7 +38,7 @@ class MirrorStrip:
         self.win.configure(bg=CARD_BG)
 
         self.canvas = tk.Canvas(
-            self.win, bg=CARD_BG, highlightthickness=0, bd=0
+            self.win, bg=CARD_BG, highlightthickness=0, bd=0, cursor="fleur"
         )
         self.canvas.pack(fill="both", expand=True)
 
@@ -56,11 +57,15 @@ class MirrorStrip:
         self._styled = False
         self._region: tuple[int, int, int, int] | None = None
         self._width = MIN_WIDTH
+        self._manual = False                  # 用户拖过之后就不再自动贴区域
+        self._pos: tuple[int, int] | None = None
 
         self.canvas.bind("<Motion>", self._motion)
         self.canvas.bind("<Leave>", self._leave)
-        self.win.bind("<ButtonPress-1>", self._drag_start)
-        self.win.bind("<B1-Motion>", self._drag_move)
+        self.canvas.bind("<ButtonPress-1>", self._drag_start)
+        self.canvas.bind("<B1-Motion>", self._drag_move)
+        self.canvas.bind("<ButtonRelease-1>", self._drag_end)
+        self.canvas.bind("<Double-Button-1>", self._reset_position)
 
     # ------------------------------------------------------------------ 显示
     @property
@@ -98,22 +103,55 @@ class MirrorStrip:
 
     # ------------------------------------------------------------------ 位置
     def place_near(self, region: tuple[int, int, int, int] | None, force: bool = False) -> None:
-        """默认贴在 OCR 区域上方（不遮挡原字幕）。"""
+        """默认贴在 OCR 区域上方（不遮挡原字幕）。用户拖过之后就不再自动挪。"""
         if region is None:
             return
         self._region = region
+        if self._manual:
+            return
         if self._placed and not force:
             return
-        rx, ry, rw, _rh = region
+        rx, ry, rw, rh = region
         vx, vy, vw, vh = virtual_screen()
         x = rx + (rw - self._width) // 2
         y = ry - HEIGHT - 10
         if y < vy + 8:                      # 区域太靠上就放下面
-            y = ry + _rh + 10
+            y = ry + rh + 10
         x = max(vx + 8, min(x, vx + vw - self._width - 8))
         y = max(vy + 8, min(y, vy + vh - HEIGHT - 8))
-        self.win.geometry(f"{self._width}x{HEIGHT}+{int(x)}+{int(y)}")
+        self._pos = (int(x), int(y))
+        self.win.geometry(f"{self._width}x{HEIGHT}+{self._pos[0]}+{self._pos[1]}")
         self._placed = True
+
+    def set_pos(self, x: int, y: int) -> None:
+        """恢复用户上次拖到的位置。"""
+        self._manual = True
+        self._pos = (int(x), int(y))
+        self._placed = True
+        self._apply_geometry()
+
+    def _reset_position(self, _event=None) -> None:
+        """双击取词条：回到自动位置（字幕正上方居中）。"""
+        self._drag = None
+        self._manual = False
+        self._placed = False
+        if self.win.winfo_ismapped():
+            self.place_near(self._region, force=True)
+        if self.on_moved:
+            self.on_moved()
+
+    def _apply_geometry(self) -> None:
+        if not self._pos:
+            return
+        self.win.geometry(f"{self._width}x{HEIGHT}+{self._pos[0]}+{self._pos[1]}")
+
+    def pos(self) -> tuple[int, int] | None:
+        if self._pos:
+            return self._pos
+        try:
+            return self.win.winfo_x(), self.win.winfo_y()
+        except tk.TclError:
+            return None
 
     def rect(self) -> tuple[int, int, int, int] | None:
         if not self._visible:
@@ -172,12 +210,22 @@ class MirrorStrip:
 
         self.font = font
         self.canvas.configure(width=self._width, height=HEIGHT)
-        try:
-            self.win.geometry(f"{self._width}x{HEIGHT}")
-        except tk.TclError:
-            pass
-        if self._placed:
+
+        # 左侧拖动提示（⋮⋮），让人一眼知道这条能拖
+        for dy in (-4, 4):
+            for dx in (7, 11):
+                c.create_oval(dx - 1.2, y + dy - 1.2, dx + 1.2, y + dy + 1.2,
+                              fill=MUTED, outline="")
+
+        if self._manual and self._pos:
+            self._apply_geometry()          # 拖过之后就守住用户的位置
+        elif self._placed:
             self.place_near(self._region, force=True)
+        else:
+            try:
+                self.win.geometry(f"{self._width}x{HEIGHT}")
+            except tk.TclError:
+                pass
         self.win.update_idletasks()
         self._resync_hover()
 
@@ -223,16 +271,26 @@ class MirrorStrip:
             self._hover = (hit, time.monotonic())
 
     def hover(self) -> tuple[str, float] | None:
+        if getattr(self, "_drag", None):
+            return None                     # 拖位置的时候别弹气泡
         return self._hover
 
     # ------------------------------------------------------------------ 拖动
     def _drag_start(self, event) -> None:
         self._drag = (event.x_root, event.y_root, self.win.winfo_x(), self.win.winfo_y())
+        self._hover = None
 
     def _drag_move(self, event) -> None:
         if not getattr(self, "_drag", None):
             return
         sx, sy, wx, wy = self._drag
-        self.win.geometry(
-            f"+{wx + (event.x_root - sx)}+{wy + (event.y_root - sy)}"
-        )
+        self._manual = True
+        self._pos = (wx + event.x_root - sx, wy + event.y_root - sy)
+        self._apply_geometry()
+
+    def _drag_end(self, _event) -> None:
+        if not getattr(self, "_drag", None):
+            return
+        self._drag = None
+        if self.on_moved:
+            self.on_moved()
