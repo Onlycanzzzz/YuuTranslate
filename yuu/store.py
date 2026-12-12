@@ -29,8 +29,8 @@ def _default_config_path() -> Path:
 DEFAULTS: dict[str, Any] = {
     "region": None,           # [x, y, w, h]，物理像素；None = 还没选
     "ocr_language": "en-US",
-    "ocr_scale": 2.0,         # 识别前放大倍率
-    "ocr_interval_ms": 180,
+    "ocr_scale": 0,           # 0 = 按字高自动；>0 = 固定倍率
+    "ocr_interval_ms": 150,
     "hover_ms": 550,          # 鼠标停在单词上多久弹释义
     "bubble_timeout_ms": 6000,
     "show_debug": False,

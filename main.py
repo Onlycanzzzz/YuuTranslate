@@ -65,7 +65,7 @@ def _ocr_test(settings: Settings) -> int:
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     _out(f"可用 OCR 语言: {available_languages() or '（无）'}")
-    rec = Recognizer(settings.get("ocr_language", "en-US"), float(settings.get("ocr_scale", 2.0)))
+    rec = Recognizer(settings.get("ocr_language", "en-US"), float(settings.get("ocr_scale", 0)))
     img = ScreenCapture().grab(region)
     img.save(DATA_DIR / "_last_capture.png")
     words = rec.recognize(img)

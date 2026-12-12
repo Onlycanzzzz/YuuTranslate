@@ -28,6 +28,11 @@ except Exception as exc:  # pragma: no cover
 # 动态范围小于这个值，说明画面很"平"，才需要拉对比度
 WASHED_OUT_RANGE = 180
 
+# 自动倍率：字高低于 SMALL_TEXT_HEIGHT 才放大，目标做到 TARGET_TEXT_HEIGHT
+SMALL_TEXT_HEIGHT = 18.0
+TARGET_TEXT_HEIGHT = 26.0
+MAX_AUTO_SCALE = 3.0
+
 
 @dataclass(frozen=True)
 class Word:
@@ -111,7 +116,7 @@ def _sync(op):
         return asyncio.run(_await_op(op))
 
 
-def prepare(img: Image.Image, scale: float = 2.0) -> Image.Image:
+def prepare(img: Image.Image, scale: float = 1.0) -> Image.Image:
     """放大 + 灰度化。
 
     实测结论（tools/selftest 之外的对照实验）：
@@ -135,7 +140,7 @@ def prepare(img: Image.Image, scale: float = 2.0) -> Image.Image:
 
 
 class Recognizer:
-    def __init__(self, language: str = "en-US", scale: float = 2.0):
+    def __init__(self, language: str = "en-US", scale: float = 0):
         self.language = language
         self.scale = scale
         self._engine = None
@@ -147,8 +152,26 @@ class Recognizer:
         return self._engine
 
     def recognize(self, img: Image.Image) -> list[Word]:
-        """img 是屏幕区域的原图；返回的坐标已映射回 img 的像素空间。"""
-        scale = self.scale
+        """img 是屏幕区域的原图；返回的坐标已映射回 img 的像素空间。
+
+        scale <= 0 表示自动：先按原尺寸认一遍，字太小时才放大重认。
+        实测固定放大 2 倍会伤大字号（34px 时 100% -> 70%），
+        而小字号不放大又认不准（14px 时 93.9% -> 100%）。
+        """
+        if self.scale and self.scale > 0:
+            return self._recognize_at(img, self.scale)
+
+        words = self._recognize_at(img, 1.0)
+        height = median_height(words)
+        if 0 < height < SMALL_TEXT_HEIGHT:
+            bumped = min(MAX_AUTO_SCALE, max(1.5, TARGET_TEXT_HEIGHT / height))
+            bigger = self._recognize_at(img, bumped)
+            # 放大后至少要认出一样多的词，否则宁可用原尺寸的结果
+            if len(bigger) >= len(words):
+                return bigger
+        return words
+
+    def _recognize_at(self, img: Image.Image, scale: float) -> list[Word]:
         processed = prepare(img, scale)
         bitmap = _to_software_bitmap(processed)
         result = _sync(self.engine.recognize_async(bitmap))
@@ -175,6 +198,13 @@ class Recognizer:
                     )
                 )
         return cluster_lines(words)
+
+
+def median_height(words: list[Word]) -> float:
+    if not words:
+        return 0.0
+    heights = sorted(w.h for w in words)
+    return float(heights[len(heights) // 2])
 
 
 def cluster_lines(words: list[Word], tol_ratio: float = 0.6) -> list[Word]:

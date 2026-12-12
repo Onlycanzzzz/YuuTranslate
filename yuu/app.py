@@ -46,7 +46,7 @@ class App:
         self.capture = ScreenCapture()
         self.recognizer = Recognizer(
             settings.get("ocr_language", "en-US"),
-            float(settings.get("ocr_scale", 2.0)),
+            float(settings.get("ocr_scale", 0)),
         )
         self.translator = Translator(settings["translator"])
 
@@ -183,7 +183,7 @@ class App:
 
     # ------------------------------------------------------------------ OCR 线程
     def _ocr_loop(self) -> None:
-        interval = max(0.05, float(self.settings.get("ocr_interval_ms", 180)) / 1000)
+        interval = max(0.05, float(self.settings.get("ocr_interval_ms", 150)) / 1000)
         while not self._stop.is_set():
             with self._lock:
                 region = self._region
