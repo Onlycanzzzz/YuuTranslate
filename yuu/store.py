@@ -34,6 +34,7 @@ DEFAULTS: dict[str, Any] = {
     "hover_ms": 550,          # 鼠标停在单词上多久弹释义
     "bubble_timeout_ms": 6000,
     "show_debug": False,
+    "mirror_strip": True,     # 取词条：把当前台词搬到独立窗口，避免悬停时播放器弹控制条
     "translator": {
         "chain": ["ecdict", "google_free"],   # 依次尝试
         "ecdict_path": "data/ecdict.db",
@@ -47,6 +48,7 @@ DEFAULTS: dict[str, Any] = {
     "hotkeys": {
         "pick": "ctrl+alt+q",     # 重新框选区域
         "toggle": "ctrl+alt+s",   # 暂停 / 继续识别
+        "strip": "ctrl+alt+t",    # 取词条 开 / 关
         "quit": "ctrl+alt+x",     # 退出
     },
 }

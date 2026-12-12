@@ -86,10 +86,10 @@ class Bubble:
         except tk.TclError:
             return None
 
-    def show(self, entry: Entry, anchor: tuple[int, int]) -> None:
+    def show(self, entry: Entry, anchor: tuple[int, int], above: bool = False) -> None:
         self._current = entry.word
         self._render(entry)
-        self._place(anchor)
+        self._place(anchor, above)
         if not self.visible:
             self.win.deiconify()
             self.win.lift()
@@ -160,19 +160,24 @@ class Bubble:
         # 左侧强调条
         c.create_line(1 + 0.5, 14, 1 + 0.5, height - 14, fill=ACCENT, width=3)
 
-    def _place(self, anchor: tuple[int, int]) -> None:
+    def _place(self, anchor: tuple[int, int], above: bool = False) -> None:
         self.win.update_idletasks()
         w = self.win.winfo_reqwidth()
         h = self.win.winfo_reqheight()
         ax, ay = anchor
         vx, vy, vw, vh = virtual_screen()
 
-        x = ax + 20
-        y = ay + 22
-        if x + w > vx + vw - 8:
-            x = ax - w - 16
-        if y + h > vy + vh - 8:
-            y = ay - h - 16
+        if above:
+            # 贴在锚点正上方、水平居中（取词条场景：别盖住条本身）
+            x = ax - w // 2
+            y = ay - h - 12
+        else:
+            x = ax + 20
+            y = ay + 22
+            if x + w > vx + vw - 8:
+                x = ax - w - 16
+            if y + h > vy + vh - 8:
+                y = ay - h - 16
         x = max(vx + 4, min(x, vx + vw - w - 4))
         y = max(vy + 4, min(y, vy + vh - h - 4))
         self.win.geometry(f"{w}x{h}+{int(x)}+{int(y)}")

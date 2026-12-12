@@ -57,6 +57,16 @@ class ControlBar:
         self.pause_btn.bind("<Enter>", lambda _e: self.pause_btn.configure(fg=FG))
         self.pause_btn.bind("<Leave>", lambda _e: self.pause_btn.configure(fg=MUTED))
 
+        strip_btn = tk.Label(
+            self.win, text="条", bg=BG, fg=MUTED,
+            font=("Microsoft YaHei UI", 9), padx=5,
+        )
+        strip_btn.pack(side="right", pady=6)
+        strip_btn.bind("<Button-1>", lambda _e: self.app.toggle_strip())
+        strip_btn.bind("<Enter>", lambda _e: strip_btn.configure(fg=FG))
+        strip_btn.bind("<Leave>", lambda _e: strip_btn.configure(fg=MUTED))
+        self.strip_btn = strip_btn
+
         pick_btn = tk.Label(
             self.win, text="框选", bg=BG, fg=MUTED,
             font=("Microsoft YaHei UI", 9), padx=5,

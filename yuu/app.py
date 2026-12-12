@@ -17,6 +17,7 @@ from .lookup import Entry, Translator
 from .ocr import Recognizer, Word
 from .picker import RegionPicker
 from .store import Settings
+from .strip import MirrorStrip
 
 FRAME_TTL = 2.0          # 超过这个时间的 OCR 结果不再用于命中
 STALE_FALLBACK_S = 1.5   # 当前帧读不到字时，最多回退这么久之前的结果
@@ -49,6 +50,7 @@ class App:
 
         self.bubble = Bubble(self.root)
         self.bar = ControlBar(self.root, self)
+        self.strip = MirrorStrip(self.root)
         self.picker: RegionPicker | None = None
 
         self._lock = threading.Lock()
@@ -66,7 +68,11 @@ class App:
         self._shown_key: str | None = None
         self._leave_since = 0.0
         self._pending_key: str | None = None
+        self._pending_from_strip = False
         self._ai_inflight = False
+        self._strip_text = ""
+        self._pending_line = ""
+        self._pending_count = 0
 
         self._lookup_q: queue.Queue = queue.Queue()
         self._result_q: queue.Queue = queue.Queue()
@@ -111,6 +117,7 @@ class App:
             return
         self.bubble.hide()
         self.bar.withdraw()
+        self.strip.hide()
         self.picker = RegionPicker(
             self.root, on_done=self._on_region, on_cancel=self._on_pick_cancel
         )
@@ -130,6 +137,10 @@ class App:
         self.settings.save()
         self._hover_key = None
         self._shown_key = None
+        self._strip_text = ""
+        self._pending_line = ""
+        self._pending_count = 0
+        self.strip._placed = False
         self.bar.set_status(f"识别中 · {region[2]}×{region[3]}")
 
     def toggle_pause(self) -> None:
@@ -156,7 +167,7 @@ class App:
             try:
                 img = self.capture.grab(region)
                 img = self._mask_overlays(img, region)
-                words = self.recognizer.recognize(img)
+                words = self._filter_noise(self.recognizer.recognize(img))
             except Exception as exc:  # OCR 偶发失败不该弄死线程
                 with self._lock:
                     self._last_error = f"{type(exc).__name__}: {exc}"
@@ -247,6 +258,8 @@ class App:
                 self.pick_region()
             elif name == "toggle":
                 self.toggle_pause()
+            elif name == "strip":
+                self.toggle_strip()
             elif name == "quit":
                 self.quit()
                 return
@@ -257,6 +270,11 @@ class App:
             return
         try:
             self._process()
+        except Exception as exc:      # 界面层出错不能把刷新循环打死
+            self._dbg(f"tick error: {type(exc).__name__}: {exc}")
+            import traceback
+
+            traceback.print_exc()
         finally:
             if not self._stop.is_set():
                 try:
@@ -269,15 +287,27 @@ class App:
         self._drain_results()
         # 只在主线程碰 Tk，所以这里统一刷新需要遮罩的区域
         self._mask_rects = [
-            r for r in (self.bubble.rect(), self.bar.rect()) if r
+            r for r in (self.bubble.rect(), self.bar.rect(), self.strip.rect()) if r
         ]
         if self._paused:
             return
 
+        now = time.monotonic()
+
+        # 取词条优先：鼠标在条上时播放器收不到鼠标，不会弹控制条
+        if self.strip.visible:
+            hov = self.strip.hover()
+            if hov:
+                text, since = hov
+                # 只按词做 key：字幕换行但鼠标还压着同一个词时，计时不该被打断
+                self._hover_scan(text, f"strip|{text.lower()}", since, from_strip=True)
+                return
+
         with self._lock:
             frame = self._frame
             last_good = self._last_good
-        now = time.monotonic()
+
+        self._update_strip(frame)
 
         if frame is None or now - frame.ts > FRAME_TTL:
             self._on_no_hit()
@@ -298,15 +328,19 @@ class App:
             self.bar.set_hover(None)
             return
 
+        self._hover_scan(hit.text, self._key(hit), now)
+
+    def _hover_scan(self, text: str, key: str, since: float, from_strip: bool = False) -> None:
+        """统一的悬停计时：命中同一目标超过 hover_ms 才查词。"""
+        now = time.monotonic()
         self._last_hit_ts = now
         self._leave_since = 0.0
-        key = self._key(hit)
-        self.bar.set_hover(hit.text)
+        self.bar.set_hover(text)
 
         if key != self._hover_key:
             self._hover_key = key
-            self._hover_since = now
-            self._dbg(f"hover start: {hit.text!r} @{hit.x},{hit.y} {hit.w}x{hit.h}")
+            self._hover_since = since
+            self._dbg(f"hover start: {text!r}{' (取词条)' if from_strip else ''}")
             return
 
         hover_ms = float(self.settings.get("hover_ms", 550)) / 1000
@@ -319,8 +353,9 @@ class App:
             return
 
         self._pending_key = key
-        self._lookup_q.put((key, hit.text))
-        self._dbg(f"lookup: {hit.text!r}")
+        self._pending_from_strip = from_strip
+        self._lookup_q.put((key, text))
+        self._dbg(f"lookup: {text!r}")
 
     def _on_no_hit(self) -> None:
         now = time.monotonic()
@@ -352,12 +387,85 @@ class App:
                 )
                 if key == self._hover_key:  # 鼠标还停在同一个词上
                     try:
-                        self.bubble.show(entry, winapi.cursor_pos())
+                        self.bubble.show(entry, self._anchor(), above=self._pending_from_strip)
                         self._shown_key = key
                     except Exception as exc:
                         self._dbg(f"bubble show failed: {exc!r}")
                     if self.debug:
                         self.bar.set_lookup(entry)
+
+    def _anchor(self) -> tuple[int, int]:
+        """气泡挂在哪：取词条上取词就贴条上边沿居中，否则跟着鼠标。"""
+        cx, cy = winapi.cursor_pos()
+        if self._pending_from_strip:
+            rect = self.strip.rect()
+            if rect:
+                return cx, rect[1] - 4
+        return cx, cy
+
+    # ------------------------------------------------------------------ 取词条
+    def _update_strip(self, frame: Frame | None) -> None:
+        if frame is None or not frame.words:
+            return
+        line = self._best_line(frame.words)
+        if not line:
+            return
+        text = " ".join(line)
+        if text == self._pending_line:
+            self._pending_count += 1
+        else:
+            self._pending_line = text
+            self._pending_count = 1
+        # 连续两帧一致才上屏，避免 OCR 抖动导致字幕乱跳
+        if self._pending_count < 2 or text == self._strip_text:
+            return
+        self._strip_text = text
+        self.strip.place_near(self._region)
+        self.strip.set_line(line)
+        if not self.strip.visible and self.settings.get("mirror_strip", True):
+            self.strip.show()
+            self._dbg(f"strip shown at {self.strip.rect()}")
+        self._dbg(f"strip line: {text!r}")
+
+    @staticmethod
+    def _best_line(words: list[Word]) -> list[str]:
+        """挑横向跨度最大的那一行——字幕通常最长，进度条时间码那类很短。"""
+        lines: dict[int, list[Word]] = {}
+        for w in words:
+            lines.setdefault(w.line, []).append(w)
+        if not lines:
+            return []
+        best = max(
+            lines.values(),
+            key=lambda ws: (max(w.x + w.w for w in ws) - min(w.x for w in ws)),
+        )
+        return [w.text for w in sorted(best, key=lambda w: w.x)]
+
+    def toggle_strip(self) -> None:
+        on = self.strip.toggle()
+        self.settings["mirror_strip"] = on
+        self.settings.save()
+        self.bar.set_status("取词条: 开" if on else "取词条: 关")
+        try:
+            self.bar.strip_btn.configure(fg="#4ade80" if on else "#8d97a8")
+        except tk.TclError:
+            pass
+
+    # ------------------------------------------------------------------ 噪声过滤
+    @staticmethod
+    def _filter_noise(words: list[Word]) -> list[Word]:
+        """扔掉明显是播放器 UI 的碎字（时间码、1080P 之类）。
+
+        字幕字号通常明显大于控制条上的小字，按"比中位数矮太多"来筛。
+        """
+        if len(words) < 3:
+            return words
+        heights = sorted(w.h for w in words)
+        median = heights[len(heights) // 2]
+        if median <= 0:
+            return words
+        kept = [w for w in words if w.h >= median * 0.6]
+        return kept if len(kept) >= 2 else words
 
     # ------------------------------------------------------------------ 工具
     @staticmethod

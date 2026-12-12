@@ -1,0 +1,238 @@
+"""取词条：把当前字幕那一行用自己的窗口重新渲染出来，在上面悬停取词。
+
+为什么需要它：B 站这类播放器，鼠标一进画面就弹控制条/进度条，
+正好盖住底部字幕 —— 想取词就得把鼠标挪到字幕上，一挪就盖住，死循环。
+
+取词条把当前台词搬到一个独立置顶窗口里，鼠标在**自己的窗口**上悬停，
+播放器收不到鼠标就不会弹控制条。它默认贴在 OCR 区域正上方，不遮挡原字幕。
+"""
+
+from __future__ import annotations
+
+import time
+import tkinter as tk
+import tkinter.font as tkfont
+
+from .winapi import make_no_activate, virtual_screen
+
+CARD_BG = "#15171c"
+TEXT = "#f2f4f8"
+MUTED = "#8d97a8"
+ACCENT = "#7dd3fc"
+PLACEHOLDER = "（等字幕…）"
+
+HEIGHT = 56
+MAX_WIDTH = 1180
+MIN_WIDTH = 340
+
+
+class MirrorStrip:
+    def __init__(self, root: tk.Tk):
+        self.root = root
+        self.win = tk.Toplevel(root)
+        self.win.withdraw()
+        self.win.overrideredirect(True)
+        self.win.attributes("-topmost", True)
+        self.win.attributes("-alpha", 0.95)
+        self.win.configure(bg=CARD_BG)
+
+        self.canvas = tk.Canvas(
+            self.win, bg=CARD_BG, highlightthickness=0, bd=0
+        )
+        self.canvas.pack(fill="both", expand=True)
+
+        self.fonts = [
+            tkfont.Font(family="Segoe UI", size=17, weight="bold"),
+            tkfont.Font(family="Segoe UI", size=15, weight="bold"),
+            tkfont.Font(family="Segoe UI", size=13, weight="bold"),
+        ]
+        self.font = self.fonts[0]
+
+        self._words: list[str] = []
+        self._items: dict[int, str] = {}      # canvas item -> 单词
+        self._hover: tuple[str, float] | None = None
+        self._visible = False
+        self._placed = False
+        self._styled = False
+        self._region: tuple[int, int, int, int] | None = None
+        self._width = MIN_WIDTH
+
+        self.canvas.bind("<Motion>", self._motion)
+        self.canvas.bind("<Leave>", self._leave)
+        self.win.bind("<ButtonPress-1>", self._drag_start)
+        self.win.bind("<B1-Motion>", self._drag_move)
+
+    # ------------------------------------------------------------------ 显示
+    @property
+    def visible(self) -> bool:
+        return self._visible
+
+    def show(self) -> None:
+        self.win.deiconify()
+        self.win.lift()
+        self._visible = True
+        self._style()
+
+    def hide(self) -> None:
+        self.win.withdraw()
+        self._visible = False
+        self._hover = None
+
+    def toggle(self) -> bool:
+        self.hide() if self._visible else self.show()
+        return self._visible
+
+    def _style(self) -> None:
+        if self._styled:
+            return
+        self.win.update_idletasks()
+        try:
+            import ctypes
+
+            hwnd = self.win.winfo_id()
+            hwnd = ctypes.windll.user32.GetAncestor(hwnd, 2) or hwnd  # GA_ROOT
+            make_no_activate(hwnd)   # 不抢焦点，但仍能收到鼠标移动
+        except Exception:
+            pass
+        self._styled = True
+
+    # ------------------------------------------------------------------ 位置
+    def place_near(self, region: tuple[int, int, int, int] | None, force: bool = False) -> None:
+        """默认贴在 OCR 区域上方（不遮挡原字幕）。"""
+        if region is None:
+            return
+        self._region = region
+        if self._placed and not force:
+            return
+        rx, ry, rw, _rh = region
+        vx, vy, vw, vh = virtual_screen()
+        x = rx + (rw - self._width) // 2
+        y = ry - HEIGHT - 10
+        if y < vy + 8:                      # 区域太靠上就放下面
+            y = ry + _rh + 10
+        x = max(vx + 8, min(x, vx + vw - self._width - 8))
+        y = max(vy + 8, min(y, vy + vh - HEIGHT - 8))
+        self.win.geometry(f"{self._width}x{HEIGHT}+{int(x)}+{int(y)}")
+        self._placed = True
+
+    def rect(self) -> tuple[int, int, int, int] | None:
+        if not self._visible:
+            return None
+        try:
+            return (
+                self.win.winfo_rootx(),
+                self.win.winfo_rooty(),
+                self.win.winfo_width(),
+                self.win.winfo_height(),
+            )
+        except tk.TclError:
+            return None
+
+    # ------------------------------------------------------------------ 内容
+    def set_line(self, words: list[str]) -> bool:
+        """换一行字幕时重排。返回是否真的有变化。"""
+        if words == self._words:
+            return False
+        self._words = list(words)
+        self._render()
+        return True
+
+    def _pick_font(self, words: list[str]) -> tkfont.Font:
+        for font in self.fonts:
+            total = sum(font.measure(w) for w in words)
+            total += font.measure(" ") * 1.4 * max(0, len(words) - 1)
+            if total <= MAX_WIDTH - 40:
+                return font
+        return self.fonts[-1]
+
+    def _render(self) -> None:
+        c = self.canvas
+        c.delete("all")
+        self._items.clear()
+
+        words = self._words
+        if not words:
+            words = [PLACEHOLDER]
+            color, font = MUTED, self.fonts[2]
+        else:
+            color, font = TEXT, self._pick_font(words)
+
+        gap = font.measure(" ") * 1.4
+        widths = [font.measure(w) for w in words]
+        total = sum(widths) + gap * max(0, len(words) - 1)
+        self._width = max(MIN_WIDTH, min(MAX_WIDTH, int(total) + 48))
+
+        x = (self._width - total) / 2
+        y = HEIGHT / 2
+        for word, w in zip(words, widths):
+            item = c.create_text(x, y, text=word, anchor="w", fill=color, font=font)
+            if self._words:
+                self._items[item] = word
+            x += w + gap
+
+        self.font = font
+        self.canvas.configure(width=self._width, height=HEIGHT)
+        try:
+            self.win.geometry(f"{self._width}x{HEIGHT}")
+        except tk.TclError:
+            pass
+        if self._placed:
+            self.place_near(self._region, force=True)
+        self.win.update_idletasks()
+        self._resync_hover()
+
+    # ------------------------------------------------------------------ 悬停
+    def _hit_at(self, x: float, y: float) -> str | None:
+        for item, word in self._items.items():
+            box = self.canvas.bbox(item)
+            if box and box[0] <= x <= box[2] and box[1] <= y <= box[3]:
+                return word
+        return None
+
+    def _motion(self, event) -> None:
+        if not self._items:
+            return
+        hit = self._hit_at(event.x, event.y)
+        if hit is None:
+            self._hover = None
+            return
+        if self._hover is None or self._hover[0] != hit:
+            self._hover = (hit, time.monotonic())
+
+    def _leave(self, _event) -> None:
+        self._hover = None
+
+    def _resync_hover(self) -> None:
+        """字幕换行后重新判断鼠标下的词；同一个词就保留原来的计时。"""
+        if not self._visible or not self._items:
+            return
+        from .winapi import cursor_pos
+
+        cx, cy = cursor_pos()
+        try:
+            x = cx - self.win.winfo_rootx()
+            y = cy - self.win.winfo_rooty()
+        except tk.TclError:
+            return
+        if not (0 <= x <= self._width and 0 <= y <= HEIGHT):
+            return
+        hit = self._hit_at(x, y)
+        if hit is None:
+            self._hover = None
+        elif self._hover is None or self._hover[0] != hit:
+            self._hover = (hit, time.monotonic())
+
+    def hover(self) -> tuple[str, float] | None:
+        return self._hover
+
+    # ------------------------------------------------------------------ 拖动
+    def _drag_start(self, event) -> None:
+        self._drag = (event.x_root, event.y_root, self.win.winfo_x(), self.win.winfo_y())
+
+    def _drag_move(self, event) -> None:
+        if not getattr(self, "_drag", None):
+            return
+        sx, sy, wx, wy = self._drag
+        self.win.geometry(
+            f"+{wx + (event.x_root - sx)}+{wy + (event.y_root - sy)}"
+        )

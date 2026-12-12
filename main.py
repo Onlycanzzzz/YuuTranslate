@@ -26,6 +26,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser("YuuTranslate")
     p.add_argument("--region", type=_parse_region, help="x,y,w,h（物理像素）")
     p.add_argument("--hover-ms", type=int, help="悬停多久弹出释义")
+    p.add_argument("--no-strip", action="store_true", help="关掉取词条，只在原画面上悬停")
     p.add_argument("--debug", action="store_true", help="调试信息")
     p.add_argument("--ocr-test", action="store_true", help="只跑一次 OCR 并打印")
     args = p.parse_args(argv)
@@ -40,6 +41,8 @@ def main(argv: list[str] | None = None) -> int:
         settings["hover_ms"] = args.hover_ms
     if args.debug:
         settings["show_debug"] = True
+    if args.no_strip:
+        settings["mirror_strip"] = False
 
     if args.ocr_test:
         return _ocr_test(settings)
