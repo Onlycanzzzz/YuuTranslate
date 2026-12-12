@@ -1,0 +1,12 @@
+# 运行环境：Windows 10/11 + Python 3.11+
+# 推荐用 tools/bootstrap_deps.py 安装（沙箱/受限环境里 pip 可能装不上）
+pillow>=10.0
+mss>=9.0
+typing_extensions>=4.0
+winrt-runtime>=3.0
+winrt-Windows.Foundation>=3.0
+winrt-Windows.Foundation.Collections>=3.0
+winrt-Windows.Globalization>=3.0
+winrt-Windows.Graphics.Imaging>=3.0
+winrt-Windows.Media.Ocr>=3.0
+winrt-Windows.Storage.Streams>=3.0

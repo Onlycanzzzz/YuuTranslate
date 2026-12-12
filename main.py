@@ -1,0 +1,78 @@
+"""命令行入口。
+
+    python main.py                 # 正常启动（首次会让你框选区域）
+    python main.py --debug         # 控制条上额外显示命中/释义
+    python main.py --region 100,900,1200,120
+    python main.py --ocr-test      # 只对已保存区域做一次 OCR 并打印，排查用
+"""
+
+from __future__ import annotations
+
+import argparse
+import sys
+
+from yuu import winapi
+from yuu.store import Settings
+
+
+def _parse_region(text: str) -> tuple[int, int, int, int]:
+    parts = [int(p) for p in text.replace(" ", "").split(",")]
+    if len(parts) != 4:
+        raise argparse.ArgumentTypeError("区域格式应为 x,y,w,h")
+    return parts[0], parts[1], parts[2], parts[3]
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser("YuuTranslate")
+    p.add_argument("--region", type=_parse_region, help="x,y,w,h（物理像素）")
+    p.add_argument("--hover-ms", type=int, help="悬停多久弹出释义")
+    p.add_argument("--debug", action="store_true", help="调试信息")
+    p.add_argument("--ocr-test", action="store_true", help="只跑一次 OCR 并打印")
+    args = p.parse_args(argv)
+
+    winapi.ensure_dpi_aware()
+    settings = Settings()
+
+    if args.region:
+        settings.region = args.region
+        settings.save()
+    if args.hover_ms:
+        settings["hover_ms"] = args.hover_ms
+    if args.debug:
+        settings["show_debug"] = True
+
+    if args.ocr_test:
+        return _ocr_test(settings)
+
+    from yuu.app import App
+
+    App(settings, debug=args.debug).run()
+    return 0
+
+
+def _ocr_test(settings: Settings) -> int:
+    region = settings.region
+    if not region:
+        print("还没有区域，先运行 python main.py 框选一次，或用 --region 指定", file=sys.stderr)
+        return 2
+
+    from yuu.capture import ScreenCapture
+    from yuu.ocr import Recognizer, available_languages
+
+    print(f"可用 OCR 语言: {available_languages() or '（无）'}")
+    rec = Recognizer(settings.get("ocr_language", "en-US"), float(settings.get("ocr_scale", 2.0)))
+    img = ScreenCapture().grab(region)
+    img.save("data/_last_capture.png")
+    words = rec.recognize(img)
+    lines: dict[int, list[str]] = {}
+    for w in words:
+        lines.setdefault(w.line, []).append(w.text)
+    print(f"区域 {region} 识别到 {len(words)} 个词：")
+    for idx in sorted(lines):
+        print("  L%d: %s" % (idx, " ".join(lines[idx])))
+    print("原图已存到 data/_last_capture.png")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
