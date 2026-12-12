@@ -219,12 +219,23 @@ class App:
 
     # ------------------------------------------------------------------ 热键线程
     def _hotkey_loop(self) -> None:
-        watcher = winapi.HotkeyWatcher(self.settings.get("hotkeys", {}))
-        while not self._stop.is_set():
-            for name in watcher.poll():
-                # Tk 只能在主线程碰，这里只投递动作
-                self._actions.put(name)
-            time.sleep(0.05)
+        registry = winapi.HotkeyRegistry(self.settings.get("hotkeys", {}))
+        registry.register()
+        self._dbg(
+            f"hotkeys registered={registry.registered} fallback={list(registry.fallback)}"
+        )
+        watcher = winapi.HotkeyWatcher(registry.fallback) if registry.fallback else None
+        try:
+            while not self._stop.is_set():
+                for name in registry.pump():
+                    # Tk 只能在主线程碰，这里只投递动作
+                    self._actions.put(name)
+                if watcher is not None:
+                    for name in watcher.poll():
+                        self._actions.put(name)
+                time.sleep(0.02)
+        finally:
+            registry.unregister()
 
     def _drain_actions(self) -> None:
         while True:

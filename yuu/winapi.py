@@ -8,13 +8,28 @@ from ctypes import wintypes
 
 user32 = ctypes.WinDLL("user32", use_last_error=True)
 
-# ---------------------------------------------------------------- 全局热键轮询
+# ---------------------------------------------------------------- 全局热键
+
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_WIN = 0x0008
+MOD_NOREPEAT = 0x4000
+WM_HOTKEY = 0x0312
+PM_REMOVE = 0x0001
 
 VK_MODIFIERS = {
     "ctrl": 0x11,
     "alt": 0x12,
     "shift": 0x10,
     "win": 0x5B,
+}
+
+MOD_FLAGS = {
+    "ctrl": MOD_CONTROL,
+    "alt": MOD_ALT,
+    "shift": MOD_SHIFT,
+    "win": MOD_WIN,
 }
 
 VK_KEYS = {
@@ -30,15 +45,16 @@ VK_KEYS = {
 VK_KEYS.update({chr(c): c for c in range(0x30, 0x5B)})  # 0-9 A-Z
 
 
-def parse_hotkey(spec: str) -> tuple[list[int], int]:
-    """'ctrl+alt+q' -> ([0x11, 0x12], 0x51)"""
+def _split_hotkey(spec: str) -> tuple[list[str], int]:
+    """'ctrl+alt+q' -> (['ctrl', 'alt'], 0x51)"""
     parts = [p.strip().lower() for p in spec.split("+") if p.strip()]
     if not parts:
         raise ValueError(f"空热键: {spec!r}")
-    mods, key = [], None
+    mods: list[str] = []
+    key: int | None = None
     for p in parts:
         if p in VK_MODIFIERS:
-            mods.append(VK_MODIFIERS[p])
+            mods.append(p)
         elif p in VK_KEYS:
             key = VK_KEYS[p]
         elif len(p) == 1:
@@ -50,13 +66,73 @@ def parse_hotkey(spec: str) -> tuple[list[int], int]:
     return mods, key
 
 
+def parse_hotkey(spec: str) -> tuple[list[int], int]:
+    """给轮询用：返回 (修饰键 VK 列表, 主键 VK)。"""
+    names, vk = _split_hotkey(spec)
+    return [VK_MODIFIERS[n] for n in names], vk
+
+
+def parse_hotkey_flags(spec: str) -> tuple[int, int]:
+    """给 RegisterHotKey 用：返回 (MOD_* 位标志, 主键 VK)。"""
+    names, vk = _split_hotkey(spec)
+    flags = MOD_NOREPEAT
+    for n in names:
+        flags |= MOD_FLAGS[n]
+    return flags, vk
+
+
 def _pressed(vk: int) -> bool:
     return bool(user32.GetAsyncKeyState(vk) & 0x8000)
 
 
-class HotkeyWatcher:
-    """轮询式热键监听（不用 RegisterHotKey，避免抢占/需要消息循环）。"""
+class HotkeyRegistry:
+    """用 RegisterHotKey 注册全局热键：按下时由系统投递 WM_HOTKEY，不用轮询。
 
+    注册失败的（被别的程序占了）退回给 HotkeyWatcher 轮询。
+    必须在同一个线程里 register / pump / unregister。
+    """
+
+    BASE_ID = 0xB700
+
+    def __init__(self, mapping: dict[str, str]):
+        self.mapping = mapping
+        self._ids: dict[int, str] = {}
+        self.fallback: dict[str, str] = {}
+        self._next_id = self.BASE_ID
+        self.registered: list[str] = []
+
+    def register(self) -> None:
+        for name, spec in self.mapping.items():
+            try:
+                flags, vk = parse_hotkey_flags(spec)
+            except ValueError:
+                continue
+            hid = self._next_id
+            self._next_id += 1
+            if user32.RegisterHotKey(None, hid, flags, vk):
+                self._ids[hid] = name
+                self.registered.append(name)
+            else:
+                self.fallback[name] = spec
+
+    def pump(self) -> list[str]:
+        fired: list[str] = []
+        msg = wintypes.MSG()
+        while user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, PM_REMOVE):
+            if msg.message == WM_HOTKEY:
+                name = self._ids.get(int(msg.wParam))
+                if name:
+                    fired.append(name)
+        return fired
+
+    def unregister(self) -> None:
+        for hid in list(self._ids):
+            user32.UnregisterHotKey(None, hid)
+        self._ids.clear()
+
+
+class HotkeyWatcher:
+    """轮询式热键监听（RegisterHotKey 注册失败时的兜底）。"""
     def __init__(self, mapping: dict[str, str]):
         self._specs = {}
         for name, spec in mapping.items():

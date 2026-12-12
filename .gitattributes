@@ -1,0 +1,8 @@
+# cmd.exe 只吃 CRLF，克隆时必须保持，否则整份批处理会被解析成乱码
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+*.py  text eol=lf
+*.md  text eol=lf
+*.txt text eol=lf
+*.json text eol=lf
