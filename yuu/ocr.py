@@ -25,8 +25,12 @@ except Exception as exc:  # pragma: no cover
     HAVE_WINRT = False
     _IMPORT_ERROR = exc
 
-# 动态范围小于这个值，说明画面很"平"，才需要拉对比度
-WASHED_OUT_RANGE = 180
+# 动态范围小于这个值，说明画面很"平"，没法二值化，只能拉对比度
+FLAT_RANGE = 60
+
+# 二值化阈值 = 最亮像素 - 这个值（字幕通常是最亮的那一层）
+BINARIZE_MARGIN = 40
+BINARIZE_FLOOR = 140
 
 # 自动倍率：字高低于 SMALL_TEXT_HEIGHT 才放大，目标做到 TARGET_TEXT_HEIGHT
 SMALL_TEXT_HEIGHT = 18.0
@@ -116,14 +120,20 @@ def _sync(op):
         return asyncio.run(_await_op(op))
 
 
-def prepare(img: Image.Image, scale: float = 1.0) -> Image.Image:
-    """放大 + 灰度化。
+def prepare(
+    img: Image.Image, scale: float = 1.0, binarize: bool = True
+) -> Image.Image:
+    """放大 → 灰度 → 二值化（把最亮的那些像素抠出来）。
 
-    实测结论（tools/selftest 之外的对照实验）：
-    - **不要锐化** 。UnsharpMask 在渐变背景上会造出光晕，把整行字糊成
+    实测结论（都是拿真实截图对照出来的）：
+    - **不要锐化**。UnsharpMask 在渐变背景上会造出光晕，把整行字糊成
       "OOOOOQQQOOOOOC"，准确率从 100% 掉到 53%
-    - 自动对比度只在画面本身很"平"的时候才有用；正常白字黑边的高对比字幕
-      做了反而变差（86.7% vs 100%），所以按动态范围决定要不要做
+    - **二值化是最大的一步提升**。同一张真实字幕：
+        灰度      "If you hayen't decided on a.club ... qpuncil?"   94.1%
+        二值化    "If you haven't decided on a club ... council?"   100%
+      原因是字幕是「白色字 + 黑描边」，中间调被压掉以后字干净得多。
+    - 阈值用「最亮像素 - 40」，不用固定值：固定 220 遇到灰白字幕(200)
+      会把整行打成全黑（0%），自适应就没这个问题。
     """
     if scale and abs(scale - 1.0) > 1e-3:
         img = img.resize(
@@ -133,7 +143,10 @@ def prepare(img: Image.Image, scale: float = 1.0) -> Image.Image:
     gray = img.convert("L")
 
     low, high = gray.getextrema()
-    if high - low < WASHED_OUT_RANGE:      # 灰蒙蒙的画面才拉对比度
+    if binarize and high - low >= FLAT_RANGE:
+        threshold = max(high - BINARIZE_MARGIN, BINARIZE_FLOOR)
+        gray = gray.point(lambda p: 255 if p > threshold else 0)
+    elif high - low < FLAT_RANGE:
         gray = ImageOps.autocontrast(gray, cutoff=1)
 
     return gray.convert("RGB")
@@ -172,7 +185,16 @@ class Recognizer:
         return words
 
     def _recognize_at(self, img: Image.Image, scale: float) -> list[Word]:
-        processed = prepare(img, scale)
+        words = self._recognize_prepared(img, scale, binarize=True)
+        if not words:
+            # 二值化把字吃掉了（比如字幕比背景还暗），退回灰度再试一次
+            words = self._recognize_prepared(img, scale, binarize=False)
+        return words
+
+    def _recognize_prepared(
+        self, img: Image.Image, scale: float, binarize: bool
+    ) -> list[Word]:
+        processed = prepare(img, scale, binarize=binarize)
         bitmap = _to_software_bitmap(processed)
         result = _sync(self.engine.recognize_async(bitmap))
 
