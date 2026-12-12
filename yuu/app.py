@@ -434,10 +434,10 @@ class App:
     def _update_strip(self, frame: Frame | None) -> None:
         if frame is None or not frame.words:
             return
-        line = self._best_line(frame.words)
-        if not line:
+        lines = self._subtitle_lines(frame.words)
+        if not lines:
             return
-        text = " ".join(line)
+        text = "\n".join(" ".join(line) for line in lines)
         if text == self._pending_line:
             self._pending_count += 1
         else:
@@ -448,25 +448,45 @@ class App:
             return
         self._strip_text = text
         self.strip.place_near(self._region)
-        self.strip.set_line(line)
+        self.strip.set_line(lines)
         if not self.strip.visible and self.settings.get("mirror_strip", True):
             self.strip.show()
             self._dbg(f"strip shown at {self.strip.rect()}")
         self._dbg(f"strip line: {text!r}")
 
     @staticmethod
-    def _best_line(words: list[Word]) -> list[str]:
-        """挑横向跨度最大的那一行——字幕通常最长，进度条时间码那类很短。"""
-        lines: dict[int, list[Word]] = {}
+    def _subtitle_lines(words: list[Word]) -> list[list[str]]:
+        """挑出"字幕块"：通常 1 行，长句会拆成 2 行。
+
+        之前只取最宽的一行，双行字幕会被截掉半句 —— 这是"换行处理不好"的
+        真正原因。这里按行宽排序，取最宽的一行；如果它下面（或上面）紧跟
+        一行且宽度也够，就把两行一起显示。
+        """
+        rows: dict[int, list[Word]] = {}
         for w in words:
-            lines.setdefault(w.line, []).append(w)
-        if not lines:
+            rows.setdefault(w.line, []).append(w)
+        if not rows:
             return []
-        best = max(
-            lines.values(),
-            key=lambda ws: (max(w.x + w.w for w in ws) - min(w.x for w in ws)),
-        )
-        return [w.text for w in sorted(best, key=lambda w: w.x)]
+
+        def width_of(ws: list[Word]) -> float:
+            return max(w.x + w.w for w in ws) - min(w.x for w in ws)
+
+        order = sorted(rows, key=lambda k: -width_of(rows[k]))
+        best = order[0]
+        widest = width_of(rows[best])
+
+        # 找紧挨着的另一行（行号差 1），宽度不能太短，避免把 UI 文字拼进来
+        partner = None
+        for other in order[1:]:
+            if abs(other - best) == 1 and width_of(rows[other]) >= widest * 0.35:
+                partner = other
+                break
+
+        picked = sorted([best, partner] if partner is not None else [best])
+        return [
+            [w.text for w in sorted(rows[idx], key=lambda w: w.x)]
+            for idx in picked
+        ]
 
     def toggle_strip(self) -> None:
         on = self.strip.toggle()

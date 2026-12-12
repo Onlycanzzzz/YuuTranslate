@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageOps
 
 try:
     from winrt.windows.globalization import Language
@@ -24,6 +24,9 @@ try:
 except Exception as exc:  # pragma: no cover
     HAVE_WINRT = False
     _IMPORT_ERROR = exc
+
+# 动态范围小于这个值，说明画面很"平"，才需要拉对比度
+WASHED_OUT_RANGE = 180
 
 
 @dataclass(frozen=True)
@@ -109,15 +112,25 @@ def _sync(op):
 
 
 def prepare(img: Image.Image, scale: float = 2.0) -> Image.Image:
-    """放大小字 + 提对比度，明显提高视频字幕的识别率。"""
+    """放大 + 灰度化。
+
+    实测结论（tools/selftest 之外的对照实验）：
+    - **不要锐化** 。UnsharpMask 在渐变背景上会造出光晕，把整行字糊成
+      "OOOOOQQQOOOOOC"，准确率从 100% 掉到 53%
+    - 自动对比度只在画面本身很"平"的时候才有用；正常白字黑边的高对比字幕
+      做了反而变差（86.7% vs 100%），所以按动态范围决定要不要做
+    """
     if scale and abs(scale - 1.0) > 1e-3:
         img = img.resize(
             (max(1, round(img.width * scale)), max(1, round(img.height * scale))),
             Image.LANCZOS,
         )
     gray = img.convert("L")
-    gray = ImageOps.autocontrast(gray, cutoff=1)
-    gray = gray.filter(ImageFilter.UnsharpMask(radius=1.5, percent=120, threshold=2))
+
+    low, high = gray.getextrema()
+    if high - low < WASHED_OUT_RANGE:      # 灰蒙蒙的画面才拉对比度
+        gray = ImageOps.autocontrast(gray, cutoff=1)
+
     return gray.convert("RGB")
 
 
@@ -161,4 +174,38 @@ class Recognizer:
                         line=line_idx,
                     )
                 )
-        return words
+        return cluster_lines(words)
+
+
+def cluster_lines(words: list[Word], tol_ratio: float = 0.6) -> list[Word]:
+    """按 y 中心重新分行，不完全信 Windows OCR 的 line 分组。
+
+    OCR 对挨得很近的两行字幕（行距小）经常并成一行，
+    导致整句变成一条超长行；按字高聚类更稳。
+
+    返回的 Word 带新的 line 序号（从上到下）。
+    """
+    if not words:
+        return []
+    heights = sorted(w.h for w in words)
+    median = heights[len(heights) // 2]
+    tol = max(6.0, median * tol_ratio)
+
+    rows: list[dict] = []           # {"cy": float, "words": [...]}
+    for w in sorted(words, key=lambda w: w.cy):
+        for row in rows:
+            if abs(row["cy"] - w.cy) <= tol:
+                row["words"].append(w)
+                row["cy"] = sum(x.cy for x in row["words"]) / len(row["words"])
+                break
+        else:
+            rows.append({"cy": w.cy, "words": [w]})
+
+    rows.sort(key=lambda r: r["cy"])
+    out: list[Word] = []
+    for idx, row in enumerate(rows):
+        for w in sorted(row["words"], key=lambda w: w.x):
+            out.append(
+                Word(text=w.text, x=w.x, y=w.y, w=w.w, h=w.h, line=idx)
+            )
+    return out

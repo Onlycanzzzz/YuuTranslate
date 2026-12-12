@@ -21,7 +21,8 @@ MUTED = "#8d97a8"
 ACCENT = "#7dd3fc"
 PLACEHOLDER = "（等字幕…）"
 
-HEIGHT = 56
+HEIGHT_ONE = 56
+HEIGHT_TWO = 104
 MAX_WIDTH = 1180
 MIN_WIDTH = 340
 
@@ -49,7 +50,7 @@ class MirrorStrip:
         ]
         self.font = self.fonts[0]
 
-        self._words: list[str] = []
+        self._lines: list[list[str]] = []     # 每行一个单词列表，最多两行
         self._items: dict[int, str] = {}      # canvas item -> 单词
         self._hover: tuple[str, float] | None = None
         self._visible = False
@@ -57,6 +58,7 @@ class MirrorStrip:
         self._styled = False
         self._region: tuple[int, int, int, int] | None = None
         self._width = MIN_WIDTH
+        self._height = HEIGHT_ONE
         self._manual = False                  # 用户拖过之后就不再自动贴区域
         self._pos: tuple[int, int] | None = None
 
@@ -114,13 +116,13 @@ class MirrorStrip:
         rx, ry, rw, rh = region
         vx, vy, vw, vh = virtual_screen()
         x = rx + (rw - self._width) // 2
-        y = ry - HEIGHT - 10
+        y = ry - self._height - 10
         if y < vy + 8:                      # 区域太靠上就放下面
             y = ry + rh + 10
         x = max(vx + 8, min(x, vx + vw - self._width - 8))
-        y = max(vy + 8, min(y, vy + vh - HEIGHT - 8))
+        y = max(vy + 8, min(y, vy + vh - self._height - 8))
         self._pos = (int(x), int(y))
-        self.win.geometry(f"{self._width}x{HEIGHT}+{self._pos[0]}+{self._pos[1]}")
+        self.win.geometry(f"{self._width}x{self._height}+{self._pos[0]}+{self._pos[1]}")
         self._placed = True
 
     def set_pos(self, x: int, y: int) -> None:
@@ -143,7 +145,7 @@ class MirrorStrip:
     def _apply_geometry(self) -> None:
         if not self._pos:
             return
-        self.win.geometry(f"{self._width}x{HEIGHT}+{self._pos[0]}+{self._pos[1]}")
+        self.win.geometry(f"{self._width}x{self._height}+{self._pos[0]}+{self._pos[1]}")
 
     def pos(self) -> tuple[int, int] | None:
         if self._pos:
@@ -167,19 +169,22 @@ class MirrorStrip:
             return None
 
     # ------------------------------------------------------------------ 内容
-    def set_line(self, words: list[str]) -> bool:
-        """换一行字幕时重排。返回是否真的有变化。"""
-        if words == self._words:
+    def set_line(self, lines: list[list[str]]) -> bool:
+        """换一条字幕（1~2 行）时重排。返回是否真的有变化。"""
+        if lines == self._lines:
             return False
-        self._words = list(words)
+        self._lines = [list(line) for line in lines]
         self._render()
         return True
 
-    def _pick_font(self, words: list[str]) -> tkfont.Font:
+    def _pick_font(self, lines: list[list[str]]) -> tkfont.Font:
         for font in self.fonts:
-            total = sum(font.measure(w) for w in words)
-            total += font.measure(" ") * 1.4 * max(0, len(words) - 1)
-            if total <= MAX_WIDTH - 40:
+            widest = 0.0
+            for words in lines:
+                total = sum(font.measure(w) for w in words)
+                total += font.measure(" ") * 1.4 * max(0, len(words) - 1)
+                widest = max(widest, total)
+            if widest <= MAX_WIDTH - 40:
                 return font
         return self.fonts[-1]
 
@@ -188,33 +193,46 @@ class MirrorStrip:
         c.delete("all")
         self._items.clear()
 
-        words = self._words
-        if not words:
-            words = [PLACEHOLDER]
+        lines = self._lines
+        if not lines or not any(lines):
+            lines = [[PLACEHOLDER]]
             color, font = MUTED, self.fonts[2]
         else:
-            color, font = TEXT, self._pick_font(words)
+            lines = [line for line in lines if line][:2]
+            color, font = TEXT, self._pick_font(lines)
 
         gap = font.measure(" ") * 1.4
-        widths = [font.measure(w) for w in words]
-        total = sum(widths) + gap * max(0, len(words) - 1)
-        self._width = max(MIN_WIDTH, min(MAX_WIDTH, int(total) + 48))
+        self._height = HEIGHT_ONE if len(lines) == 1 else HEIGHT_TWO
 
-        x = (self._width - total) / 2
-        y = HEIGHT / 2
-        for word, w in zip(words, widths):
-            item = c.create_text(x, y, text=word, anchor="w", fill=color, font=font)
-            if self._words:
-                self._items[item] = word
-            x += w + gap
+        # 每行宽度
+        totals = []
+        for words in lines:
+            widths = [font.measure(w) for w in words]
+            totals.append(sum(widths) + gap * max(0, len(words) - 1))
+        self._width = max(MIN_WIDTH, min(MAX_WIDTH, int(max(totals)) + 64))
+
+        if len(lines) == 1:
+            ys = [self._height / 2]
+        else:
+            ys = [self._height * 0.32, self._height * 0.70]
+
+        for words, total, y in zip(lines, totals, ys):
+            x = (self._width - total) / 2
+            widths = [font.measure(w) for w in words]
+            for word, w in zip(words, widths):
+                item = c.create_text(x, y, text=word, anchor="w", fill=color, font=font)
+                if self._lines:
+                    self._items[item] = word
+                x += w + gap
 
         self.font = font
-        self.canvas.configure(width=self._width, height=HEIGHT)
+        self.canvas.configure(width=self._width, height=self._height)
 
         # 左侧拖动提示（⋮⋮），让人一眼知道这条能拖
+        mid = self._height / 2
         for dy in (-4, 4):
             for dx in (7, 11):
-                c.create_oval(dx - 1.2, y + dy - 1.2, dx + 1.2, y + dy + 1.2,
+                c.create_oval(dx - 1.2, mid + dy - 1.2, dx + 1.2, mid + dy + 1.2,
                               fill=MUTED, outline="")
 
         if self._manual and self._pos:
@@ -223,7 +241,7 @@ class MirrorStrip:
             self.place_near(self._region, force=True)
         else:
             try:
-                self.win.geometry(f"{self._width}x{HEIGHT}")
+                self.win.geometry(f"{self._width}x{self._height}")
             except tk.TclError:
                 pass
         self.win.update_idletasks()
@@ -262,7 +280,7 @@ class MirrorStrip:
             y = cy - self.win.winfo_rooty()
         except tk.TclError:
             return
-        if not (0 <= x <= self._width and 0 <= y <= HEIGHT):
+        if not (0 <= x <= self._width and 0 <= y <= self._height):
             return
         hit = self._hit_at(x, y)
         if hit is None:
